@@ -14,7 +14,7 @@ import { ErrorState, Loading, Notice } from '../components/States';
 export function QuickOrderPage() {
   const [catalog, setCatalog] = useState<{ status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: PublicSku[] }>({ status: 'loading' });
   const [text, setText] = useState('');
-  const [quote, setQuote] = useState<{ status: 'idle' } | { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: Awaited<ReturnType<typeof api.quoteLines>>['quote'] }>({ status: 'idle' });
+  const [quote, setQuote] = useState<{ status: 'idle' } | { status: 'loading' } | { status: 'error'; key: string; message: string } | { status: 'ready'; key: string; data: Awaited<ReturnType<typeof api.quoteLines>>['quote'] }>({ status: 'idle' });
   const [cart, setCart] = useState<{ busy: boolean; done: boolean; error: string | null }>({ busy: false, done: false, error: null });
 
   useEffect(() => {
@@ -39,10 +39,18 @@ export function QuickOrderPage() {
       return;
     }
     setQuote({ status: 'loading' });
+    let current = true;
     const t = setTimeout(() => {
-      api.quoteLines(valid).then((r) => setQuote({ status: 'ready', data: r.quote })).catch((e) => setQuote({ status: 'error', message: errorMessage(e) }));
+      api.quoteLines(valid).then((r) => {
+        if (current) setQuote({ status: 'ready', key: validKey, data: r.quote });
+      }).catch((e) => {
+        if (current) setQuote({ status: 'error', key: validKey, message: errorMessage(e) });
+      });
     }, 400);
-    return () => clearTimeout(t);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validKey]);
 
@@ -120,8 +128,8 @@ export function QuickOrderPage() {
       </div>
 
       {quote.status === 'loading' && <Loading label="Pricing…" />}
-      {quote.status === 'error' && <Notice tone="error" title="Could not price this list">{quote.message}</Notice>}
-      {quote.status === 'ready' && (
+      {quote.status === 'error' && quote.key === validKey && <Notice tone="error" title="Could not price this list">{quote.message}</Notice>}
+      {quote.status === 'ready' && quote.key === validKey && (
         <section className="card" aria-labelledby="qo-price">
           <h2 id="qo-price" className="h3">Price</h2>
           <QuoteSummary quote={quote.data} caption="Quick order lines" />
