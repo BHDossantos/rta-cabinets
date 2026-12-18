@@ -1,5 +1,5 @@
 import { parseQuickOrder } from '@rta/core';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type PublicSku, api, errorMessage } from '../api';
 import { addManyToCart } from '../cartActions';
 import { QuoteSummary } from '../components/QuoteSummary';
@@ -14,7 +14,9 @@ import { ErrorState, Loading, Notice } from '../components/States';
 export function QuickOrderPage() {
   const [catalog, setCatalog] = useState<{ status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; items: PublicSku[] }>({ status: 'loading' });
   const [text, setText] = useState('');
-  const [quote, setQuote] = useState<{ status: 'idle' } | { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: Awaited<ReturnType<typeof api.quoteLines>>['quote'] }>({ status: 'idle' });
+  const fileVersion = useRef(0);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [quote, setQuote] = useState<{ status: 'idle' } | { status: 'loading' } | { status: 'error'; key: string; message: string } | { status: 'ready'; key: string; data: Awaited<ReturnType<typeof api.quoteLines>>['quote'] }>({ status: 'idle' });
   const [cart, setCart] = useState<{ busy: boolean; done: boolean; error: string | null }>({ busy: false, done: false, error: null });
 
   useEffect(() => {
@@ -39,22 +41,38 @@ export function QuickOrderPage() {
       return;
     }
     setQuote({ status: 'loading' });
+    let current = true;
     const t = setTimeout(() => {
-      api.quoteLines(valid).then((r) => setQuote({ status: 'ready', data: r.quote })).catch((e) => setQuote({ status: 'error', message: errorMessage(e) }));
+      api.quoteLines(valid).then((r) => {
+        if (current) setQuote({ status: 'ready', key: validKey, data: r.quote });
+      }).catch((e) => {
+        if (current) setQuote({ status: 'error', key: validKey, message: errorMessage(e) });
+      });
     }, 400);
-    return () => clearTimeout(t);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validKey]);
 
   const loadFile = async (file: File | undefined) => {
     if (!file) return;
+    const version = ++fileVersion.current;
+    setFileError(null);
     if (file.size > 200_000) {
-      setCart({ busy: false, done: false, error: 'That file is too large for a quick order (200 KB maximum).' });
+      setFileError('That file is too large for a quick order (200 KB maximum).');
       return;
     }
-    // Read locally; nothing is uploaded. Skip a header row such as "sku,qty".
-    const content = await file.text();
-    setText(content.split(/\r?\n/).filter((l, i) => !(i === 0 && /sku|code/i.test(l))).join('\n'));
+    try {
+      // Read locally; nothing is uploaded. Skip a header such as "sku,qty".
+      const content = await file.text();
+      if (version !== fileVersion.current) return;
+      setText(content.split(/\r?\n/).filter((l, i) => !(i === 0 && /sku|code/i.test(l))).join('\n'));
+    } catch {
+      if (version !== fileVersion.current) return;
+      setFileError('Could not read that file. Try again or paste the list above.');
+    }
   };
 
   const addAll = async () => {
@@ -81,13 +99,22 @@ export function QuickOrderPage() {
           <h2 id="qo-in" className="h3">Your list</h2>
           <div className="field">
             <label htmlFor="qo-text">SKU and quantity, one per line</label>
-            <textarea id="qo-text" rows={10} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false}
+            <textarea id="qo-text" rows={10} value={text} onChange={(e) => {
+              fileVersion.current++;
+              setFileError(null);
+              setText(e.target.value);
+            }} spellCheck={false}
               placeholder={'B36 2\nW30 3\n2 x F36-WHT\nHK-STD 5'} aria-describedby="qo-help" />
             <span id="qo-help" className="small muted">Formats: “B36 2”, “B36,2”, “2 x B36”. Repeated codes are added together.</span>
           </div>
           <div className="field">
             <label htmlFor="qo-file">Or load a CSV file (columns: SKU, quantity)</label>
-            <input id="qo-file" type="file" accept=".csv,.txt,text/csv,text/plain" onChange={(e) => void loadFile(e.target.files?.[0])} />
+            <input id="qo-file" type="file" accept=".csv,.txt,text/csv,text/plain" onChange={(e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              void loadFile(file);
+            }} />
+            {fileError && <p role="alert" className="field-error">{fileError}</p>}
           </div>
         </section>
 
@@ -120,8 +147,8 @@ export function QuickOrderPage() {
       </div>
 
       {quote.status === 'loading' && <Loading label="Pricing…" />}
-      {quote.status === 'error' && <Notice tone="error" title="Could not price this list">{quote.message}</Notice>}
-      {quote.status === 'ready' && (
+      {quote.status === 'error' && quote.key === validKey && <Notice tone="error" title="Could not price this list">{quote.message}</Notice>}
+      {quote.status === 'ready' && quote.key === validKey && (
         <section className="card" aria-labelledby="qo-price">
           <h2 id="qo-price" className="h3">Price</h2>
           <QuoteSummary quote={quote.data} caption="Quick order lines" />
