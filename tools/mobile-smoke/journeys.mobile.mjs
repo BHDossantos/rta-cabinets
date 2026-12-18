@@ -123,3 +123,42 @@ test('neutral storefront banner follows shopping routes and opens the measuring 
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(banner).toHaveCount(0);
 });
+
+test('Quick Order preserves a newer edit and reports CSV errors beside the file input', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = File.prototype.text;
+    File.prototype.text = function () {
+      if (this.name === 'slow.csv') {
+        return new Promise(resolve => {
+          window.finishQuickOrderFile = () => resolve('sku,qty\nTEST-OLD,1');
+        });
+      }
+      return original.call(this);
+    };
+  });
+
+  await page.goto('/#/quick-order');
+  await expect(page.getByRole('heading', { name: 'Quick order by SKU' })).toBeVisible();
+  const textarea = page.getByLabel('SKU and quantity, one per line');
+  const input = page.getByLabel('Or load a CSV file (columns: SKU, quantity)');
+  const upload = (name, buffer) => input.setInputFiles({ name, mimeType: 'text/csv', buffer });
+
+  await upload('slow.csv', Buffer.from('unused'));
+  await page.waitForFunction(() => typeof window.finishQuickOrderFile === 'function');
+  await textarea.fill('TEST-MANUAL,2');
+  await page.evaluate(async () => {
+    window.finishQuickOrderFile();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await expect(textarea).toHaveValue('TEST-MANUAL,2');
+
+  await textarea.fill('');
+  await upload('oversized.csv', Buffer.alloc(200_001, 'x'));
+  await expect(page.getByRole('alert')).toHaveText(/200 KB maximum/);
+  await expect(textarea).toHaveValue('');
+
+  await upload('retry.csv', Buffer.from('sku,qty\r\nTEST-NEW,3'));
+  await expect(textarea).toHaveValue('TEST-NEW,3');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await fitsPhone(page);
+});
