@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { formatWorksheet, WORKSHEET_COLUMNS, WORKSHEET_ROWS, worksheetKey, type WorksheetValues } from '../measurementWorksheet';
+
 /**
  * Measuring guide (spec section 4 page inventory). Written for this site; the
  * printable worksheet mirrors the fields the planner and design service ask for.
@@ -49,6 +52,17 @@ const STEPS: { title: string; body: string[] }[] = [
 ];
 
 export function MeasurePage() {
+  const [values, setValues] = useState<WorksheetValues>({});
+  const downloadNotes = () => {
+    const url = URL.createObjectURL(new Blob([formatWorksheet(values)], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'rta-measurement-notes.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   return (
     <div className="container page measure">
       <h1>How to measure your room</h1>
@@ -67,12 +81,31 @@ export function MeasurePage() {
       </ol>
       <section className="card worksheet" aria-labelledby="ws-h">
         <h2 id="ws-h" className="h3">Worksheet</h2>
+        <p className="no-print">Type your measurements in inches, including fractions. These notes stay on this page only, are not sent to the planner or a designer, and disappear when you leave or reload. Download or print them first. Leave unknown values blank.</p>
+        <p>Customer-measured notes only. Confirm measurements before ordering.</p>
+        <button type="button" className="btn btn-secondary no-print" onClick={downloadNotes}>Download measurement notes</button>
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Item</th><th>From starting corner</th><th>Width / length</th><th>Above floor</th><th>Height</th></tr></thead>
+            <thead><tr><th scope="col">Item</th>{WORKSHEET_COLUMNS.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
             <tbody>
-              {['Wall 1', 'Wall 2', 'Wall 3', 'Wall 4', 'Ceiling height', 'Door', 'Window', 'Sink drain center', 'Range', 'Refrigerator', 'Dishwasher'].map((r) => (
-                <tr key={r}><th scope="row">{r}</th><td /><td /><td /><td /></tr>
+              {WORKSHEET_ROWS.map((row) => (
+                <tr key={row}>
+                  <th scope="row">{row}</th>
+                  {WORKSHEET_COLUMNS.map((column) => {
+                    const key = worksheetKey(row, column);
+                    return (
+                      <td key={column}>
+                        <input type="text" className="no-print" aria-label={row + ', ' + column + ' (inches)'}
+                          maxLength={80} value={values[key] ?? ''}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setValues((current) => ({ ...current, [key]: value }));
+                          }} />
+                        <span className="print-only">{values[key]}</span>
+                      </td>
+                    );
+                  })}
+                </tr>
               ))}
             </tbody>
           </table>
